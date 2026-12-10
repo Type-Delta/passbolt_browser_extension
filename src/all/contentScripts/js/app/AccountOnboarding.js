@@ -18,7 +18,7 @@ export function renderAccountOnboarding(doc, domain, launch) {
   title.textContent = "Add your Passbolt account";
   const explanation = doc.createElement("p");
   explanation.textContent =
-    "There is no Passbolt account in this browser. Add an account in a new tab to open your vault.";
+    "Passbolt is not set up for this server in this browser. Add your account to open the vault.";
   const server = doc.createElement("p");
   server.textContent = `Server: ${domain}`;
   const button = doc.createElement("button");

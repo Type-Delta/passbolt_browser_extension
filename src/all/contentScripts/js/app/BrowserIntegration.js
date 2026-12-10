@@ -18,16 +18,29 @@ import ConnectPortController from "../controller/connectPortController";
 import MessageEventHandler from "../message/messageEventHandler";
 
 async function main() {
-  // Make the port object as a global variable to use it directly (TODO the port could be use in props)
-  self.port = new Port(self.portname);
-  // Emit a success if the port is still connected
-  port.on("passbolt.port.check", (requestId) => self.port.emit(requestId, "SUCCESS"));
-  await self.port.connect();
-  // Message listener
+  self.destroyPassboltBrowserIntegration?.();
+  const controller = new AbortController();
   const messageService = new MessageService();
-  const messageEventHandler = new MessageEventHandler(messageService);
-  messageEventHandler.listen("passbolt.port.connect", ConnectPortController, port);
-  BrowserIntegrationBootstrap.init();
+  self.destroyPassboltBrowserIntegration = () => {
+    controller.abort();
+    messageService.dispose();
+  };
+  // The browser integration uses this port from both its form manager and its autofill listeners.
+  const integrationPort = new Port(self.portname);
+  self.port = integrationPort;
+  integrationPort.on("passbolt.port.check", (requestId) => integrationPort.emit(requestId, "SUCCESS"));
+  try {
+    await integrationPort.connect();
+  } catch (error) {
+    controller.abort();
+    messageService.dispose();
+    throw error;
+  }
+  if (!controller.signal.aborted) {
+    const messageEventHandler = new MessageEventHandler(messageService);
+    messageEventHandler.listen("passbolt.port.connect", ConnectPortController, integrationPort);
+    BrowserIntegrationBootstrap.init(controller.signal);
+  }
 }
 
 main();

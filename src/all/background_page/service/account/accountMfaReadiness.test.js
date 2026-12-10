@@ -261,12 +261,12 @@ it.each([
   );
 });
 
-it("toolbar status recognizes verified TOTP readiness after native redirect:error rejects is-authenticated", async () => {
+it("toolbar status recognizes verified TOTP readiness after an is-authenticated redirect", async () => {
   options.accountContext = { account, generation: 0, requireIdentity: true };
   fetch.mockImplementationOnce(async (url, opts) => {
     expect(url).toContain("/auth/is-authenticated.json");
-    expect(opts.redirect).toBe("error");
-    throw new TypeError("Failed to fetch");
+    expect(opts.redirect).toBe("manual");
+    return { type: "opaqueredirect", status: 0 };
   });
   await expect(new AuthenticationStatusService(options).isAuthenticated()).rejects.toBeInstanceOf(
     MfaAuthenticationRequiredError,

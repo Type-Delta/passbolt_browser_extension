@@ -75,10 +75,9 @@ class InformCallToActionController {
    */
   async execute(requestId, applicationId) {
     try {
-      const status = await this.getOrFindActiveSessionService.getOrFind();
+      const status = await this.getOrFindActiveSessionService.getOrFind({ refresh: true });
       if (!status.isAuthenticated) {
-        const queryParameters = [{ name: "feature", value: "login" }];
-        await QuickAccessService.open(queryParameters);
+        await QuickAccessService.open([{ name: "tabId", value: this.worker.tab.id }]);
         this.worker.port.emit(requestId, "SUCCESS");
       } else if (status.isSessionOnline && status.isServerReachable === false) {
         /*
@@ -86,7 +85,7 @@ class InformCallToActionController {
          * over to the quickaccess, which bootstraps on its server unavailable screen and offers to sign out
          * locally or to switch to an offline session.
          */
-        await QuickAccessService.open();
+        await QuickAccessService.open([{ name: "tabId", value: this.worker.tab.id }]);
         this.worker.port.emit(requestId, "SUCCESS");
       } else if (status.isMfaRequired) {
         await this.openTrustedDomainTabService.openTab();

@@ -80,6 +80,7 @@ jest.mock("webextension-polyfill", () => {
      * @see https://github.com/clarkbw/jest-webextension-mock/issues/89
      */
     windows: {
+      get: jest.fn(),
       create: jest.fn(),
       onFocusChanged: {
         addListener: jest.fn(),

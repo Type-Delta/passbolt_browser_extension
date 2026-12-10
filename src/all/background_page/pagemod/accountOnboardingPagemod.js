@@ -17,25 +17,36 @@ const CSS = `
 [data-passbolt-onboarding] button:focus-visible { outline: 3px solid #164682; outline-offset: 2px; }
 `;
 
-function hasPassboltVaultSkeleton() {
+function hasPassboltVaultSkeleton(login = false) {
+  if (login) {
+    return Boolean(document.querySelector('html.passbolt script[src*="/js/app/api-triage.js"]'));
+  }
   return Boolean(
     document.querySelector("#temporary-skeleton.temporary.skeleton .page.password > #app.app") &&
       !document.querySelector('iframe[src*="/webAccessibleResources/passbolt-iframe-app.html"]'),
   );
 }
 
-function candidateFor(url) {
+function candidateFor(url, includeLogin) {
   const page = new URL(url);
   if (page.protocol !== "https:" || page.username || page.password) {
     return null;
   }
   const segments = page.pathname.split("/");
-  const app = segments.indexOf("app");
-  if (segments.some((segment) => ["auth", "mfa", "setup", "recover"].includes(segment))) {
+  const app = segments.lastIndexOf("app");
+  const loginPath = page.pathname.match(/^(.*)\/auth\/login\/?$/);
+  if (loginPath) {
+    return includeLogin ? `${page.origin}${loginPath[1]}` : null;
+  }
+  if (app < 0 && segments.some((segment) => ["auth", "mfa", "setup", "recover"].includes(segment))) {
     return null;
   }
   const path = (app < 0 ? page.pathname : segments.slice(0, app).join("/")).replace(/\/+$/, "");
   return `${page.origin}${path}`;
+}
+
+function hasSavedAccountForDomain(accounts, domain) {
+  return accounts.some((account) => account.domain === domain);
 }
 
 class AccountOnboarding extends Pagemod {
@@ -47,22 +58,23 @@ class AccountOnboarding extends Pagemod {
     return ["contentScripts/js/dist/vendors.js", "contentScripts/js/dist/account-onboarding.js"];
   }
 
-  async eligible(url, generation, tabId) {
+  async eligible(url, generation, tabId, includeLogin = false) {
     AccountContext.assert(generation);
-    const candidate = candidateFor(url);
+    const candidate = candidateFor(url, includeLogin);
     if (!candidate) {
       return null;
     }
     const state = await SavedAccountRegistry.read();
     const { pending_account: pending } = await browser.storage.session.get("pending_account");
     AccountContext.assert(generation);
-    if (state.accounts.length || (pending && pending.expires > Date.now())) {
+    if (hasSavedAccountForDomain(state.accounts, candidate) || (pending && pending.expires > Date.now())) {
       return null;
     }
     if (tabId !== undefined) {
       const results = await browser.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         world: "ISOLATED",
+        args: [/\/auth\/login\/?$/.test(new URL(url).pathname)],
         func: hasPassboltVaultSkeleton,
       });
       AccountContext.assert(generation);
@@ -72,7 +84,10 @@ class AccountOnboarding extends Pagemod {
       const stateAfterProbe = await SavedAccountRegistry.read();
       const { pending_account: pendingAfterProbe } = await browser.storage.session.get("pending_account");
       AccountContext.assert(generation);
-      if (stateAfterProbe.accounts.length || (pendingAfterProbe && pendingAfterProbe.expires > Date.now())) {
+      if (
+        hasSavedAccountForDomain(stateAfterProbe.accounts, candidate) ||
+        (pendingAfterProbe && pendingAfterProbe.expires > Date.now())
+      ) {
         return null;
       }
     }
@@ -84,7 +99,46 @@ class AccountOnboarding extends Pagemod {
     const latest = await SavedAccountRegistry.read();
     const { pending_account: current } = await browser.storage.session.get("pending_account");
     AccountContext.assert(generation);
-    return latest.accounts.length || (current && current.expires > Date.now()) ? null : candidate;
+    return hasSavedAccountForDomain(latest.accounts, candidate) || (current && current.expires > Date.now())
+      ? null
+      : candidate;
+  }
+
+  async openFromPage(tab) {
+    const generation = AccountContext.generation;
+    try {
+      return await AccountContext.run(generation, async () => {
+        const domain = await this.eligible(tab.url, generation, tab.id, true);
+        if (!domain) {
+          return false;
+        }
+        const setupKey = `page-setup:${tab.id}`;
+        if ((await browser.storage.session.get(setupKey))[setupKey] === domain) {
+          return false;
+        }
+        const current = await browser.tabs.get(tab.id);
+        AccountContext.assert(generation);
+        if (current.url !== tab.url || !current.active) {
+          return false;
+        }
+        const window = await browser.windows.get(current.windowId);
+        AccountContext.assert(generation);
+        if (!window.focused) {
+          return false;
+        }
+        // Remember the offer before leaving the page so Back and Cancel both work.
+        await browser.storage.session.set({ [setupKey]: domain });
+        try {
+          await QuickAccessService.openPageSetup(current, domain);
+          return true;
+        } catch (error) {
+          await browser.storage.session.remove(setupKey);
+          throw error;
+        }
+      });
+    } catch {
+      return false;
+    }
   }
 
   async canBeAttachedTo(details) {

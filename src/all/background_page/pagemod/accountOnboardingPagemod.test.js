@@ -21,7 +21,9 @@ jest.mock("../service/sessionStorage/workersSessionStorage", () => ({
   default: { getWorkerById: jest.fn() },
 }));
 jest.mock("../sdk/port/portManager", () => ({ __esModule: true, default: { isKnownPortSender: jest.fn() } }));
-jest.mock("../service/ui/quickAccess.service", () => ({ QuickAccessService: { openAddAccountTab: jest.fn() } }));
+jest.mock("../service/ui/quickAccess.service", () => ({
+  QuickAccessService: { openAddAccountTab: jest.fn(), openPageSetup: jest.fn() },
+}));
 
 const url = "https://vault.example.test/team/app/passwords";
 const domain = "https://vault.example.test/team";
@@ -64,6 +66,7 @@ test.each([
   ["https://vault.example.test/", "https://vault.example.test"],
   ["https://vault.example.test/team", domain],
   [url, domain],
+  ["https://vault.example.test/app/app/passwords", "https://vault.example.test/app"],
 ])("eligible %s verifies the correct base", async (page, expected) => {
   expect(await onboarding.canBeAttachedTo({ tabId: 12, frameId: 0, url: page })).toBe(true);
   expect(VerifyAccountServerService.verify).toHaveBeenCalledWith(expected);
@@ -89,7 +92,7 @@ test("an ordinary page or invalid tab is rejected before anonymous verification"
 });
 
 test("rechecks account state and generation after the skeleton probe", async () => {
-  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [] }).mockResolvedValueOnce({ accounts: [{}] });
+  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [] }).mockResolvedValueOnce({ accounts: [{ domain }] });
   expect(await onboarding.canBeAttachedTo({ tabId: 12, frameId: 0, url })).toBe(false);
   expect(VerifyAccountServerService.verify).not.toHaveBeenCalled();
   browser.scripting.executeScript.mockImplementationOnce(async () => {
@@ -101,7 +104,7 @@ test("rechecks account state and generation after the skeleton probe", async () 
 });
 
 test("accounts, live pending, invalid server, and generation changes fail closed", async () => {
-  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [{}] });
+  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [{ domain }] });
   expect(await onboarding.canBeAttachedTo({ tabId: 12, frameId: 0, url })).toBe(false);
   browser.storage.session.get.mockResolvedValueOnce({ pending_account: { expires: Date.now() + 10000 } });
   expect(await onboarding.canBeAttachedTo({ tabId: 12, frameId: 0, url })).toBe(false);
@@ -140,7 +143,7 @@ test("rejects foreign or embedded sender and a changed account/pending state", a
   await launch("foreign");
   browser.storage.session.get.mockResolvedValueOnce({ pending_account: { expires: Date.now() + 10000 } });
   await launch("pending");
-  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [{}] });
+  SavedAccountRegistry.read.mockResolvedValueOnce({ accounts: [{ domain }] });
   await launch("account");
   sender.frameId = 1;
   await launch("frame");
@@ -239,4 +242,23 @@ test("the prompt stylesheet runs through the real MV2 CSS transport", async () =
     transport.mockRestore();
     parent.mockRestore();
   }
+});
+
+test("opens setup for an unsaved server's verified sign-in page while another account exists", async () => {
+  const login = `${domain}/auth/login`;
+  const tab = { id: 12, url: login, active: true, windowId: 1 };
+  browser.windows.get.mockResolvedValue({ focused: true });
+  SavedAccountRegistry.read.mockResolvedValue({ accounts: [{ domain: "https://other.example.test" }] });
+  browser.tabs.get.mockResolvedValue(tab);
+  QuickAccessService.openPageSetup.mockResolvedValue();
+  browser.storage.session.get.mockRestore();
+  await browser.storage.session.remove("page-setup:12");
+
+  expect(await onboarding.openFromPage(tab)).toBe(true);
+  expect(VerifyAccountServerService.verify).toHaveBeenCalledWith(domain);
+  expect(browser.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ args: [true] }));
+  expect(QuickAccessService.openPageSetup).toHaveBeenCalledWith(tab, domain);
+  expect(await browser.storage.session.get("page-setup:12")).toEqual({ "page-setup:12": domain });
+  expect(await onboarding.openFromPage(tab)).toBe(false);
+  expect(QuickAccessService.openPageSetup).toHaveBeenCalledTimes(1);
 });

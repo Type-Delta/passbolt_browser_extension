@@ -314,6 +314,7 @@ class PortManager {
       throw new Error("The tab identifier should be a valid integer.");
     }
     if (removeInfo) {
+      await browser.storage.session.remove(`page-setup:${tabId}`);
       const pending = await PendingAccountSessionStorage.read();
       if (pending?.tab_id === tabId) {
         await PendingAccountSessionStorage.remove(pending);

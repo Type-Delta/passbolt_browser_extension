@@ -20,6 +20,7 @@ import BrowserService from "../browser/browserService";
 import { QUICKACCESS_POPUP_URL } from "../toolbar/toolbarService";
 import AccountOnboardingService from "../account/accountOnboardingService";
 import PortManager from "../../sdk/port/portManager";
+import { vaultReturnUrl } from "../account/accountWebPage";
 
 /** The default quickaccesss window height */
 const QUICKACCESS_WINDOW_HEIGHT = 400;
@@ -72,6 +73,9 @@ async function openAddAccountTab(input = {}, worker) {
     ];
     if (domain) {
       parameters.push({ name: "domain", value: domain });
+      if (worker.name === "AccountOnboarding") {
+        parameters.push({ name: "returnTo", value: vaultReturnUrl(source.url, domain) });
+      }
     }
     const url = await buildDetachedQuickaccessUrl(parameters, workerId);
     assertCurrent();
@@ -102,6 +106,66 @@ async function openAddAccountTab(input = {}, worker) {
   });
 }
 
+/** A verified Passbolt page can start the existing add-account wizard in its own tab. */
+async function openPageSetup(tab, domain) {
+  const generation = AccountContext.generation;
+  const workerId = uuidv4();
+  const state = await SavedAccountRegistry.read();
+  const url = await buildDetachedQuickaccessUrl(
+    [
+      { name: "uiMode", value: "tab" },
+      { name: "feature", value: "add-account" },
+      { name: "domain", value: domain },
+      { name: "returnTo", value: vaultReturnUrl(tab.url, domain) },
+      { name: "cancelTo", value: tab.url },
+    ],
+    workerId,
+  );
+  AccountContext.assert(generation);
+  await addWorkerQuickAccess(workerId, tab.id, state.active_account_id);
+  try {
+    const current = await browser.tabs.get(tab.id);
+    AccountContext.assert(generation);
+    if (current.url !== tab.url || !current.active) {
+      throw new Error("The Passbolt page changed before setup could open.");
+    }
+    await browser.tabs.update(tab.id, { url });
+  } catch (error) {
+    await WorkersSessionStorage.deleteById(workerId);
+    throw error;
+  }
+}
+
+/** Prepare the same Quick Access window to connect under the selected account. */
+async function switchedAccountUrl(worker, accountId) {
+  const generation = AccountContext.generation;
+  return AccountContext.run(generation, async () => {
+    const { active_account_id: activeAccountId } = await SavedAccountRegistry.read();
+    AccountContext.assert(generation);
+    if (activeAccountId !== accountId) {
+      throw new Error("The selected account changed. Reopen Quick Access.");
+    }
+    const url = new URL(worker.port._port.sender.url);
+    // Drop any operation owned by the previous account, including passphrase request IDs.
+    const parameters = new URLSearchParams();
+    const openerTabId = url.searchParams.get("tabId");
+    if (openerTabId) {
+      parameters.set("tabId", openerTabId);
+    }
+    const detached = url.searchParams.get("uiMode") === "detached";
+    if (detached) {
+      const workerId = uuidv4();
+      await addWorkerQuickAccess(workerId, worker.tab.id, accountId);
+      parameters.set("uiMode", "detached");
+      parameters.set("passbolt", workerId);
+    } else {
+      parameters.set("passbolt", "quickaccess");
+    }
+    url.search = parameters;
+    return url.href;
+  });
+}
+
 /**
  * Open the quick access in a detached mode
  * @param {array<{name: string, value: string}>} queryParameters The query parameters to attach to the quick access detached popup url
@@ -122,8 +186,17 @@ async function openInDetachedMode(queryParameters = []) {
     const type = "popup";
     const width = QUICKACCESS_WINDOW_WIDTH;
     const height = QUICKACCESS_WINDOW_HEIGHT;
-    const windowCreateData = { url: url, type: type, left: left, top: top, width: width, height: height };
-    const quickAccessWindow = await browser.windows.create(windowCreateData);
+    const windowCreateData = { url, type, width, height };
+    let quickAccessWindow;
+    try {
+      quickAccessWindow = await browser.windows.create({ ...windowCreateData, left, top });
+    } catch (error) {
+      if (!/bounds/i.test(error.message)) {
+        throw error;
+      }
+      AccountContext.assert(generation);
+      quickAccessWindow = await browser.windows.create(windowCreateData);
+    }
 
     // Register the worker in the session storage
     try {
@@ -135,7 +208,7 @@ async function openInDetachedMode(queryParameters = []) {
     }
 
     // On firefox 90, with dual screen, the window is not positioned properly and it requires to be moved manually.
-    browser.windows.update(quickAccessWindow.id, { left: left, top: top });
+    await browser.windows.update(quickAccessWindow.id, { left, top }).catch(() => {});
     return quickAccessWindow;
   });
 }
@@ -230,6 +303,8 @@ async function open(queryParameters = []) {
 
 export const QuickAccessService = {
   openAddAccountTab,
+  openPageSetup,
+  switchedAccountUrl,
   openInDetachedMode,
   openInAttachedMode,
   isAttachedModeAvailable,

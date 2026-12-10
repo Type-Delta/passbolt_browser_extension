@@ -57,15 +57,12 @@ it("classifies exact TOTP readiness after a real 302 without requesting the dest
     "/team/auth/is-authenticated.json?api-version=v2",
     "/team/mfa/verify/totp.json?api-version=v2",
   ]);
-  expect(global.fetch.mock.calls.every(([, opts]) => opts.redirect === "error" && opts.credentials === "include")).toBe(
-    true,
-  );
+  expect(global.fetch.mock.calls.map(([, options]) => options.redirect)).toEqual(["manual", "error"]);
+  expect(global.fetch.mock.calls.every(([, options]) => options.credentials === "include")).toBe(true);
 });
 it("does not infer an unsupported provider from a 302 plus TOTP 400", async () => {
   readinessStatus = 400;
-  await expect(new AuthenticationStatusService(options).isAuthenticated()).rejects.not.toBeInstanceOf(
-    MfaAuthenticationRequiredError,
-  );
+  await expect(new AuthenticationStatusService(options).isAuthenticated()).resolves.toBe(false);
   expect(requests).toHaveLength(2);
 });
 it("never follows a readiness redirect to a sibling deployment", async () => {

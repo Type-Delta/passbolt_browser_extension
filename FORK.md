@@ -117,3 +117,13 @@ Project-specific checks every upstream sync runs, in addition to the full test s
 This is an append-only decision record, newest first, with one entry per upstream sync. It explains past integrations but does not by itself establish a current divergence; use the Divergence Log for that. Sync with upstream only when the user explicitly asks. Do not edit past entries.
 
 Initialized with `syncfork init` on 2026-11-13 at upstream `master` commit `9db5c2856c23a97819f1d7875afba7fc35b75a0b`, the confirmed `base` tag target. No fork-specific upstream sync had occurred. Initialization and merging the fork's own feature PR are not upstream syncs.
+
+### DL008 — Multi-account navigation and Quick Access continuity
+
+The extension now recognizes saved Passbolt vault and login pages, switches the active saved account for foreground navigation, keeps background pages behind an active-server notice, and starts verified first-use setup in the current tab with a same-server vault return. Quick Access account changes preserve the popup route for passphrase entry and search, while native MFA uses a normal browser tab. Session transitions fence old web integrations and hide stale vault frames behind the account-status notice. In-form expired-session actions refresh authentication before opening Quick Access and preserve the originating tab for autofill.
+
+**Implementation evidence:** `src/all/background_page/service/webNavigation/webNavigationService.js`, `src/all/background_page/service/account/accountWebPage.js`, `src/all/background_page/service/account/savedAccountsService.js`, `src/all/background_page/service/ui/quickAccess.service.js`, `src/all/background_page/pagemod/accountOnboardingPagemod.js`, `src/react-quickaccess/components/AccountsPage/AccountsPage.js`, and the web-integration lifecycle files.
+
+**Recorded validation:** focused extension navigation, account, MFA, onboarding, and Quick Access tests pass. Disposable Chromium acceptance reached account setup, server switching, and vault identity checks. The final three-chapter recording remains pending a stable headless popup target.
+
+**Last updated:** 2026-12-11

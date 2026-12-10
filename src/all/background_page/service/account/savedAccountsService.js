@@ -33,6 +33,9 @@ import MetadataKeysSessionStorage from "../session_storage/metadataKeysSessionSt
 import SessionKeysBundlesSessionStorageService from "../sessionStorage/sessionKeysBundlesSessionStorageService";
 import SsoDataStorage from "../indexedDB_storage/ssoDataStorage";
 import ActiveSessionLocalStorage from "../local_storage/activeSessionLocalStorage";
+import FindAndUpdateActiveSessionLocalStorageService from "../activeSession/findAndUpdateActiveSessionLocalStorageService";
+import WebIntegrationPagemod from "../../pagemod/webIntegrationPagemod";
+import { accountPageRoute, detachAccountPage, showAccountPageStatus } from "./accountWebPage";
 import PostLoginService from "../auth/postLoginService";
 import Keyring from "../../model/keyring";
 import toolbarService from "../toolbar/toolbarService";
@@ -234,6 +237,9 @@ class SavedAccountsService {
 
   static async transition(port, operation, targetAccountId, expectedPending, onboardingRetry) {
     let rolledBack = false;
+    let webIntegrations = [];
+    let previousDomain;
+    let foregroundGeneration;
     const result = await AccountContext.transition(async () => {
       if (expectedPending) {
         const current = await this.pending();
@@ -251,8 +257,20 @@ class SavedAccountsService {
         .find((account) => account.id === state.active_account_id);
       const changesForeground = !targetAccountId || state.active_account_id === targetAccountId;
       if (changesForeground) {
-        AccountContext.generation++;
+        foregroundGeneration = ++AccountContext.generation;
+        previousDomain = previous?.domain;
+        webIntegrations = await WorkersSessionStorage.getWorkersByNames(["WebIntegration"]);
+        const tabs = previousDomain ? (await browser.tabs.query({})) || [] : [];
         await this.invalidateWorkers(port);
+        if (previousDomain) {
+          await Promise.allSettled(
+            tabs.map(async (tab) => {
+              if (tab?.id !== undefined && tab.url && accountPageRoute(tab.url, previousDomain) !== null) {
+                await detachAccountPage(tab.id, tab.url);
+              }
+            }),
+          );
+        }
         await this.clearWorkingState();
       }
       let selected = false;
@@ -305,8 +323,50 @@ class SavedAccountsService {
     });
     if (result?.requires_unlock === false) {
       await toolbarService.handleUserLoggedIn();
+    } else if (foregroundGeneration !== undefined) {
+      toolbarService.handleUserLoggedOut();
+    }
+    if (foregroundGeneration !== undefined) {
+      await AccountContext.run(foregroundGeneration, () =>
+        this.refreshAccountPages(webIntegrations, previousDomain),
+      ).catch(() => {});
     }
     return result;
+  }
+
+  static async refreshAccountPages(webIntegrations, previousDomain) {
+    const state = await SavedAccountRegistry.read();
+    const accounts = state.accounts.map((dto) => SavedAccountRegistry.account(dto));
+    const active = accounts.find((account) => account.id === state.active_account_id);
+    const domains = [...new Set([...accounts.map((account) => account.domain), previousDomain])]
+      .filter(Boolean)
+      .sort((first, second) => second.length - first.length);
+    const integrations = webIntegrations.map(async ({ tabId, frameId }) => {
+      const tab = await browser.tabs.get(tabId);
+      if (
+        tab.status === "complete" &&
+        (await WebIntegrationPagemod.canBeAttachedTo({ tabId, frameId, url: tab.url }))
+      ) {
+        await WebIntegrationPagemod.injectFiles(tabId, frameId);
+      }
+    });
+    const notices =
+      active && previousDomain && previousDomain !== active.domain
+        ? (await browser.tabs.query({})).map(async (tab) => {
+            if (!tab.url?.startsWith("https://")) {
+              return;
+            }
+            const domain = domains.find((domain) => accountPageRoute(tab.url, domain) !== null);
+            if (!domain) {
+              return;
+            }
+            const isActive = domain === active.domain;
+            const action = isActive ? "reconnect" : `switch to ${domain}`;
+            const message = `Passbolt is active on ${active.domain}. Reload this page to ${action}.`;
+            await showAccountPageStatus(tab.id, tab.url, message, "Reload page", isActive);
+          })
+        : [];
+    await Promise.allSettled([...integrations, ...notices]);
   }
 
   static async select(account, state) {
@@ -331,7 +391,9 @@ class SavedAccountsService {
       requiresUnlock = false;
     } else {
       // A locked selection must not inherit another identity's server session.
-      await new AuthLogoutService(this.options(account.domain)).logout();
+      const options = this.options(account.domain);
+      await new AuthLogoutService(options).logout();
+      await new FindAndUpdateActiveSessionLocalStorageService(account, options).resetAuthentication();
     }
     await new AccountModel().activate(account);
     state.active_account_id = account.id;
@@ -359,7 +421,7 @@ class SavedAccountsService {
     });
   }
 
-  static async add(input, port, { onboarding = false, assertCurrent = () => {} } = {}) {
+  static async add(input, port, { onboarding = false, assertCurrent = () => {}, returnUrl } = {}) {
     const domain = SavedAccountRegistry.canonicalDomain(input.domain);
     const expectedFingerprint = input.expected_server_key_fingerprint?.toUpperCase();
     if (onboarding) {
@@ -457,13 +519,14 @@ class SavedAccountsService {
           security_token: input.security_token || { code: "PB1", color: "#000000", textcolor: "#ffffff" },
         });
         if (requiresMfa) {
-          const pending = await this.savePending(account, input.passphrase, false);
+          const pending = await this.savePending(account, input.passphrase, false, returnUrl);
           return this.pendingResult(account, pending);
         }
         state.accounts = state.accounts.filter((dto) => SavedAccountRegistry.account(dto).id !== account.id);
         state.accounts.push(account.toDto(AccountEntity.ALL_CONTAIN_OPTIONS));
         await PassphraseStorageService.set(input.passphrase, 60, account.id);
-        return this.select(account, state);
+        const selection = await this.select(account, state);
+        return returnUrl && !selection.requires_unlock ? { ...selection, url: returnUrl } : selection;
       },
       undefined,
       undefined,
@@ -487,12 +550,13 @@ class SavedAccountsService {
     return result;
   }
 
-  static async savePending(account, passphrase, saved) {
+  static async savePending(account, passphrase, saved, returnUrl) {
     const pending = {
       attempt_id: uuidv4(),
       account: account.toDto(AccountEntity.ALL_CONTAIN_OPTIONS),
       passphrase,
       saved,
+      ...(returnUrl && { return_url: returnUrl }),
       expires: Date.now() + 5 * 60 * 1000,
       tab_id: null,
     };
@@ -589,7 +653,11 @@ class SavedAccountsService {
         }
         await PostLoginService.exec(account, this.options(account.domain));
         await KeepSessionAliveService.resume(account.id);
-        return { account_id: account.id, url: `${account.domain}/app/passwords`, requires_unlock: false };
+        return {
+          account_id: account.id,
+          url: pending.return_url || `${account.domain}/app/passwords`,
+          requires_unlock: false,
+        };
       },
       undefined,
       pending,

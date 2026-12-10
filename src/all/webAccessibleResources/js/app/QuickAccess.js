@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import ExtQuickAccess from "passbolt-styleguide/src/react-quickaccess/ExtQuickAccess";
 import ExtAddAccount from "passbolt-styleguide/src/react-extension/ExtAddAccount";
 import Port from "../lib/port";
+import { accountPageRoute } from "../../../background_page/service/account/accountWebPage";
 
 async function main() {
   // The QuickAccess is only ever rendered as a top-level extension surface (toolbar popup or detached window).
@@ -37,7 +38,30 @@ async function main() {
   const domContainer = document.querySelector("#quickaccess-container");
   const root = createRoot(domContainer);
   if (query.get("uiMode") === "tab" && query.get("feature") === "add-account") {
-    root.render(<ExtAddAccount port={port} storage={storage} domainHint={query.get("domain")} />);
+    const domain = query.get("domain");
+    const cancelTo = query.get("cancelTo");
+    let onClose;
+    try {
+      if (
+        cancelTo &&
+        domain &&
+        new URL(cancelTo).protocol === "https:" &&
+        accountPageRoute(cancelTo, domain) !== null
+      ) {
+        onClose = () => window.location.replace(cancelTo);
+      }
+    } catch {
+      // The wizard can still close normally if the URL parameters are invalid.
+    }
+    root.render(
+      <ExtAddAccount
+        port={port}
+        storage={storage}
+        domainHint={domain}
+        verifyOnOpen={query.has("returnTo")}
+        onClose={onClose}
+      />,
+    );
     return;
   }
   // Extract parameters from the url.

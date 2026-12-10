@@ -41,18 +41,17 @@ class AuthenticationStatusService extends AbstractService {
 
     const fetchOptions = {
       credentials: "include",
+      redirect: "manual",
       headers: {
         Accept: "application/json",
         "content-type": "application/json",
       },
     };
-    let response;
-    try {
-      response = await this.apiClient.sendRequest("GET", url, null, fetchOptions);
-    } catch (error) {
-      // Fetch hides the stock 302 with redirect:error. Only verified readiness can establish MFA.
+    const response = await this.apiClient.sendRequest("GET", url, null, fetchOptions);
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      // The stock redirect can be an expired session or MFA. The readiness check distinguishes them.
       await assertMfaReadiness(this.apiClient.options);
-      throw error;
+      return false;
     }
 
     let responseJson;

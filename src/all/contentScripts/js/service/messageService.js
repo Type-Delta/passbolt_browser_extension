@@ -19,6 +19,10 @@ class MessageService {
     browser.runtime.onMessage.addListener(this._onMessage);
   }
 
+  dispose() {
+    browser.runtime.onMessage.removeListener(this._onMessage);
+  }
+
   /**
    * When a message is received on the content script
    * Triggers all the callback associated with that message name

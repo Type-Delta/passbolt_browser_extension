@@ -2,6 +2,7 @@ import SavedAccountsService from "../service/account/savedAccountsService";
 import PortManager from "../sdk/port/portManager";
 import AccountContext from "../service/account/accountContext";
 import AccountOnboardingService from "../service/account/accountOnboardingService";
+import { accountPageRoute } from "../service/account/accountWebPage";
 import { QuickAccessService } from "../service/ui/quickAccess.service";
 
 /** Account management is attached only to existing authenticated UI port types. */
@@ -74,12 +75,21 @@ export const SavedAccountsEvents = {
             throw new Error("Open the extension to manage saved accounts.");
           }
           let onboarding = false;
+          let returnUrl;
           if (action === "add") {
             const url = new URL(sender.url);
             if (url.searchParams.get("uiMode") === "tab" && url.searchParams.get("feature") === "add-account") {
               onboarding = await PortManager.isOnboardingSender(worker.name, sender, worker.port._port.name);
               if (!onboarding) {
                 throw new Error("Open the extension add-account tab to continue.");
+              }
+              const target = url.searchParams.get("returnTo");
+              if (
+                target &&
+                input.domain === url.searchParams.get("domain") &&
+                accountPageRoute(target, input.domain)?.startsWith("/app")
+              ) {
+                returnUrl = target;
               }
             }
           }
@@ -88,17 +98,36 @@ export const SavedAccountsEvents = {
             result = await SavedAccountsService.list(worker.port);
           } else if (action === "add") {
             result = onboarding
-              ? await SavedAccountsService.add(input, worker.port, { onboarding: true, assertCurrent })
+              ? await SavedAccountsService.add(input, worker.port, { onboarding: true, assertCurrent, returnUrl })
               : await SavedAccountsService.add(input, worker.port);
           } else if (action === "cancel-pending") {
             result = await SavedAccountsService.cancelPendingSignIn(worker.port);
           } else {
             result = await SavedAccountsService[action](input?.account_id, worker.port);
           }
+          const switchesInPopup = action === "switch" && worker.name === "QuickAccess";
+          const opensMfa = switchesInPopup && result.url.endsWith("/mfa/verify/totp");
           if (action === "switch" || action === "add") {
-            await SavedAccountsService.navigate(result, worker);
+            if (switchesInPopup && !opensMfa) {
+              result = {
+                ...result,
+                quickaccess_url: await QuickAccessService.switchedAccountUrl(worker, result.account_id),
+              };
+            } else {
+              await SavedAccountsService.navigate(result, opensMfa ? {} : worker);
+            }
           }
           await worker.port.emitQuiet(requestId, "SUCCESS", result).catch(() => {});
+          if (
+            opensMfa &&
+            worker.tab?.id !== undefined &&
+            new URL(sender.url).searchParams.get("uiMode") === "detached"
+          ) {
+            const current = await browser.tabs.get(worker.tab.id).catch(() => null);
+            if (current?.url === sender.url) {
+              await browser.tabs.remove(worker.tab.id).catch(() => {});
+            }
+          }
           if (action !== "list") {
             await SavedAccountsService.publishChanged().catch(() => {});
           }

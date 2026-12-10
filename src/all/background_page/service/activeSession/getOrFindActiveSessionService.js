@@ -38,7 +38,10 @@ export default class GetOrFindActiveSessionService {
    * If no session, call the find and update active session local storage service
    * @returns {Promise<UserActiveSessionEntity>}
    */
-  async getOrFind() {
+  async getOrFind({ refresh = false } = {}) {
+    if (refresh) {
+      return this.findAndUpdateActiveSessionLocalStorageService.findAndUpdateAuthenticationStatus();
+    }
     const hasRuntimeCache = this.activeSessionLocalStorage.hasCachedData();
     const userActiveSessionDto = await this.activeSessionLocalStorage.get();
     // Return local storage data if the storage was initialized.

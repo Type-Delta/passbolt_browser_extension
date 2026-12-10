@@ -126,7 +126,7 @@ describe("InformCallToActionController", () => {
       await controller.execute(requestId);
 
       expect(controller.getOrFindActiveSessionService.getOrFind).toHaveBeenCalledTimes(1);
-      expect(QuickAccessService.open).toHaveBeenCalledWith([{ name: "feature", value: "login" }]);
+      expect(QuickAccessService.open).toHaveBeenCalledWith([{ name: "tabId", value: controller.worker.tab.id }]);
       expect(port.emit).toHaveBeenCalledWith(requestId, "SUCCESS");
     });
 
