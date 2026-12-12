@@ -56,18 +56,15 @@ html[data-passbolt-status-page], html[data-passbolt-status-page] body {
   text-align: center;
 }
 [data-passbolt-account-status] .passbolt-status-mark {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   display: grid;
   place-items: center;
   margin: 0 auto 20px;
-  border-radius: var(--Button-border-radius, 4px);
-  background: var(--healthcheck-info, #AAD2F9);
-  color: var(--bleu-de-france, #2894DF);
 }
 [data-passbolt-account-status] .passbolt-status-mark img {
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
   object-fit: contain;
 }
 [data-passbolt-account-status] h1 {
