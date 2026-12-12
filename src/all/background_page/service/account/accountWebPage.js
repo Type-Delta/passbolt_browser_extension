@@ -31,7 +31,7 @@ const PAGE_STATUS_CSS = `
 html[data-passbolt-status-page], html[data-passbolt-status-page] body {
   min-height: 100%;
   margin: 0;
-  background: #f5f7fb !important;
+  background: var(--authentication-background, #F0F0F0) !important;
 }
 [data-passbolt-account-status] {
   position: fixed;
@@ -41,18 +41,18 @@ html[data-passbolt-status-page], html[data-passbolt-status-page] body {
   place-items: center;
   padding: clamp(20px, 5vw, 64px);
   box-sizing: border-box;
-  background: #f5f7fb;
-  color: #172033;
+  background: var(--authentication-background, #F0F0F0);
+  color: var(--Text-and-icons-Main-text, #333333);
   font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 [data-passbolt-account-status] .passbolt-status-card {
   width: min(100%, 480px);
   box-sizing: border-box;
   padding: clamp(28px, 5vw, 40px);
-  border: 1px solid #dbe2ec;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 18px 48px rgba(30, 48, 79, .12);
+  border: 1px solid var(--default-border, #DDDDDD);
+  border-radius: var(--Button-border-radius, 4px);
+  background: var(--default-background, #FFFFFF);
+  box-shadow: 0 2px 12px rgba(51, 51, 51, .14);
   text-align: center;
 }
 [data-passbolt-account-status] .passbolt-status-mark {
@@ -61,21 +61,18 @@ html[data-passbolt-status-page], html[data-passbolt-status-page] body {
   display: grid;
   place-items: center;
   margin: 0 auto 20px;
-  border-radius: 50%;
-  background: #e8f0ff;
-  color: #1d5bbf;
+  border-radius: var(--Button-border-radius, 4px);
+  background: var(--healthcheck-info, #AAD2F9);
+  color: var(--bleu-de-france, #2894DF);
 }
-[data-passbolt-account-status] .passbolt-status-mark::before {
-  content: "";
-  width: 16px;
-  height: 16px;
-  border: 3px solid currentColor;
-  border-radius: 50%;
-  box-shadow: 0 0 0 5px #e8f0ff;
+[data-passbolt-account-status] .passbolt-status-mark img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
 }
 [data-passbolt-account-status] h1 {
   margin: 0 0 10px;
-  color: #172033;
+  color: var(--Text-and-icons-Main-text, #333333);
   font-size: clamp(20px, 3vw, 24px);
   line-height: 1.2;
   letter-spacing: -.02em;
@@ -83,22 +80,23 @@ html[data-passbolt-status-page], html[data-passbolt-status-page] body {
 [data-passbolt-account-status] p {
   max-width: 42ch;
   margin: 0 auto 26px;
-  color: #536176;
+  color: var(--Text-and-icons-Secondary-text, #666666);
 }
 [data-passbolt-account-status] button {
   width: 100%;
   min-height: 44px;
   padding: 10px 18px;
   border: 0;
-  border-radius: 8px;
-  background: #1d5bbf;
-  color: #fff;
+  border-radius: var(--Button-border-radius, 4px);
+  background: var(--Primary-button-Primary-button-background, #2A9CEB);
+  color: var(--Primary-button-Primary-button-text, #FFFFFF);
   font: inherit;
-  font-weight: 650;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--Primary-button-Primary-button-border, #2894DF);
   cursor: pointer;
 }
-[data-passbolt-account-status] button:hover { background: #164a9d; }
-[data-passbolt-account-status] button:focus-visible { outline: 3px solid #8db8ff; outline-offset: 3px; }
+[data-passbolt-account-status] button:hover { background: var(--bleu-de-france, #2894DF); }
+[data-passbolt-account-status] button:focus-visible { outline: 2px solid var(--States-Focus, #2894DF); outline-offset: 2px; }
 html:has([data-passbolt-account-status]) iframe { visibility: hidden !important; pointer-events: none !important; }
 `;
 
@@ -122,7 +120,13 @@ export async function showAccountPageStatus(tabId, url, message, reloadLabel = n
     await browser.scripting.insertCSS({ target, css: PAGE_STATUS_CSS });
     await browser.scripting.executeScript({
       target,
-      args: [url, message, reloadLabel, onlyIfShown],
+      args: [
+        url,
+        message,
+        reloadLabel,
+        onlyIfShown,
+        browser.runtime.getURL("/webAccessibleResources/img/icons/icon-48.png"),
+      ],
       func: renderAccountPageStatus,
     });
   } catch {
@@ -130,7 +134,7 @@ export async function showAccountPageStatus(tabId, url, message, reloadLabel = n
   }
 }
 
-function renderAccountPageStatus(expectedUrl, text, buttonLabel, onlyIfShown) {
+function renderAccountPageStatus(expectedUrl, text, buttonLabel, onlyIfShown, iconUrl) {
   if (location.href !== expectedUrl) {
     return;
   }
@@ -152,6 +156,10 @@ function renderAccountPageStatus(expectedUrl, text, buttonLabel, onlyIfShown) {
   const mark = document.createElement("div");
   mark.className = "passbolt-status-mark";
   mark.setAttribute("aria-hidden", "true");
+  const icon = document.createElement("img");
+  icon.src = iconUrl;
+  icon.alt = "";
+  mark.append(icon);
   const heading = document.createElement("h1");
   heading.textContent = text.startsWith("Switching") ? "Switching Passbolt server" : "This page needs a reload";
   const status = document.createElement("p");

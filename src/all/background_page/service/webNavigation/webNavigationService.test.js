@@ -81,7 +81,7 @@ describe("NavigationService", () => {
       expect(SavedAccountsService.switch).toHaveBeenCalledWith(target.id);
       expect(browser.scripting.executeScript).toHaveBeenCalledWith(
         expect.objectContaining({
-          args: [url, `Switching Passbolt to ${target.domain}…`, null, false],
+          args: [url, `Switching Passbolt to ${target.domain}…`, null, false, expect.any(String)],
         }),
       );
       expect(browser.tabs.update).toHaveBeenCalledWith(1234, { url: `${target.domain}/app/passwords?filter=mine` });
@@ -110,6 +110,7 @@ describe("NavigationService", () => {
             `Passbolt is active on ${active.domain}. Reload this page to switch to ${target.domain}.`,
             "Reload page",
             false,
+            expect.any(String),
           ],
         }),
       );
