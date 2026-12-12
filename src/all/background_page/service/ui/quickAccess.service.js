@@ -208,7 +208,7 @@ async function openInDetachedMode(queryParameters = []) {
     }
 
     // On firefox 90, with dual screen, the window is not positioned properly and it requires to be moved manually.
-    await browser.windows.update(quickAccessWindow.id, { left, top }).catch(() => {});
+    await Promise.resolve(browser.windows.update?.(quickAccessWindow.id, { left, top })).catch(() => {});
     return quickAccessWindow;
   });
 }
